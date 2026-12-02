@@ -1,3 +1,31 @@
+name: Birthday Check
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      # Будим сервис на Render (на бесплатном тарифе он засыпает). Ошибки здесь не важны.
+      - name: Wake up backend
+        run: curl -sS -o /dev/null --max-time 90 https://birthday-bot-backend-jl75.onrender.com/ || true
+
+      # Повторов нет намеренно: эндпоинт отправляет поздравления, повтор мог бы продублировать их.
+      - name: Run birthday check
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          CRON_PATH: ${{ secrets.CRON_PATH }}
+        run: |
+          code=$(curl -sS -o resp.txt -w "%{http_code}" --max-time 120 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "https://birthday-bot-backend-jl75.onrender.com/api/$CRON_PATH")
+          echo "HTTP $code"
+          cat resp.txt
+          echo
+          [ "$code" -ge 200 ] && [ "$code" -lt 300 ]
 on:
   schedule:
     - cron: '0 6 * * *'
