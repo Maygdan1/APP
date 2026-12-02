@@ -26,27 +26,3 @@ jobs:
           cat resp.txt
           echo
           [ "$code" -ge 200 ] && [ "$code" -lt 300 ]
-on:
-  schedule:
-    - cron: '0 6 * * *'
-  workflow_dispatch:
-
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Run birthday check
-        env:
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          CRON_PATH: ${{ secrets.CRON_PATH }}
-        run: |
-          for i in 1 2 3 4; do
-            code=$(curl -sS -o resp.txt -w "%{http_code}" --max-time 90 \
-              -H "Authorization: Bearer $CRON_SECRET" \
-              "https://birthday-bot-backend-jl75.onrender.com/api/$CRON_PATH")
-            echo "attempt $i: HTTP $code"
-            cat resp.txt; echo
-            if [ "$code" -ge 200 ] && [ "$code" -lt 400 ]; then exit 0; fi
-            sleep 30
-          done
-          exit 1
