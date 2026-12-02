@@ -56,7 +56,7 @@ export function createBirthdayService(bot) {
         try {
         const { year: currentYear, currentMD } = getCurrentBirthdayDate();
         const users = await User.find().populate('group_ids');
-        const birthdayUsers = users.filter(user => user.birthday?.slice(5) === currentMD && user.lastCongratulatedYear !== currentYear);
+        const birthdayUsers = users.filter(user => user.birthday?.slice(4) === currentMD && user.lastCongratulatedYear !== currentYear);
         const groupMap = new Map();
 
         for (const user of birthdayUsers) {
