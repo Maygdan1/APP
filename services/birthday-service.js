@@ -42,73 +42,110 @@ export function createBirthdayService(bot) {
         }
     }
 
-    async function checkAndSendBirthdays() {
+    // Гарантирует, что документ блокировки существует. Выполняется отдельно от
+    // захвата блокировки, чтобы захват мог обойтись без upsert.
+    async function ensureServiceSettings() {
+        try {
+            await Settings.updateOne(
+                { key: 'service' },
+                { $setOnInsert: { key: 'service' } },
+                { upsert: true, setDefaultsOnInsert: true }
+            );
+        } catch (error) {
+            // 11000 — дубликат ключа: документ уже создан параллельным запросом, это нормально
+            if (error?.code !== 11000) throw error;
+        }
+    }
+
+    // Возвращает true, если блокировка захвачена, и false, если проверка уже идёт
+    async function acquireLock() {
+        await ensureServiceSettings();
+        const now = new Date();
         const lock = await Settings.findOneAndUpdate(
-            { key: 'service', $or: [{ birthdayCheckLockUntil: null }, { birthdayCheckLockUntil: { $exists: false } }, { birthdayCheckLockUntil: { $lt: new Date() } }] },
-            { $set: { birthdayCheckLockUntil: new Date(Date.now() + 10 * 60 * 1000) } },
-            { new: true, upsert: true, setDefaultsOnInsert: true }
+            {
+                key: 'service',
+                $or: [
+                    { birthdayCheckLockUntil: null }, // null совпадает и с отсутствующим полем
+                    { birthdayCheckLockUntil: { $lt: now } }
+                ]
+            },
+            { $set: { birthdayCheckLockUntil: new Date(now.getTime() + 10 * 60 * 1000) } },
+            { new: true }
         ).lean();
-        if (!lock) {
+        return Boolean(lock);
+    }
+
+    async function checkAndSendBirthdays() {
+        if (!(await acquireLock())) {
             console.log('ℹ️ Проверка дней рождения уже выполняется, повторный запуск пропущен.');
             return;
         }
 
         try {
-        const { year: currentYear, currentMD } = getCurrentBirthdayDate();
-        const users = await User.find().populate('group_ids');
-        const birthdayUsers = users.filter(user => user.birthday?.slice(4) === currentMD && user.lastCongratulatedYear !== currentYear);
-        const groupMap = new Map();
+            const { year: currentYear, currentMD } = getCurrentBirthdayDate();
+            const users = await User.find().populate('group_ids');
+            const birthdayUsers = users.filter(user => user.birthday?.slice(4) === currentMD && user.lastCongratulatedYear !== currentYear);
+            const groupMap = new Map();
 
-        for (const user of birthdayUsers) {
-            for (const group of user.group_ids || []) {
-                const usersInGroup = groupMap.get(String(group._id)) || [];
-                usersInGroup.push(user);
-                groupMap.set(String(group._id), usersInGroup);
-            }
-        }
-
-        const activeGroups = await Group.find({ _id: { $in: [...groupMap.keys()] }, active: true }).lean();
-        const successfulGroups = new Set();
-
-        async function sendWithRetry(group, message) {
-            let lastError;
-            for (let attempt = 1; attempt <= 3; attempt++) {
-                try {
-                    await bot.api.sendMessage(group.chatId, message, {
-                        parse_mode: 'HTML',
-                        ...(group.topicId ? { message_thread_id: group.topicId } : {})
-                    });
-                    return true;
-                } catch (error) {
-                    lastError = error;
-                    const status = error?.error_code || error?.statusCode || error?.status;
-                    const networkFailure = ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EAI_AGAIN'].includes(error?.code);
-                    const temporaryFailure = networkFailure || status === 429 || Number(status) >= 500;
-                    if (!temporaryFailure || attempt === 3) break;
-                    await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+            for (const user of birthdayUsers) {
+                for (const group of user.group_ids || []) {
+                    const usersInGroup = groupMap.get(String(group._id)) || [];
+                    usersInGroup.push(user);
+                    groupMap.set(String(group._id), usersInGroup);
                 }
             }
-            console.error(`❌ Ошибка отправки в чат ${group.name} после 3 попыток:`, lastError?.message);
-            return false;
-        }
 
-        await Promise.all(activeGroups.map(async group => {
-            const groupUsers = groupMap.get(String(group._id)) || [];
-            const message = groupUsers.length === 1
-                ? `🎓 Сегодня свой день рождения отмечает ${getUserMention(groupUsers[0])}! Поздравляем! 🎂🎈`
-                : `🎉 <b>Сегодня свой день рождения отмечают:</b>\n\n${groupUsers.map(user => `🎓 ${getUserMention(user)}`).join('\n')}\n\nПоздравляем именинников! 🎂🎈✨`;
-            if (await sendWithRetry(group, message)) successfulGroups.add(String(group._id));
-        }));
+            const activeGroups = await Group.find({ _id: { $in: [...groupMap.keys()] }, active: true }).lean();
+            const successfulGroups = new Set();
 
-        for (const user of birthdayUsers) {
-            const targetGroupIds = (user.group_ids || [])
-                .map(group => String(group._id))
-                .filter(groupId => activeGroups.some(group => String(group._id) === groupId));
-            if (targetGroupIds.length > 0 && targetGroupIds.every(groupId => successfulGroups.has(groupId))) {
-                user.lastCongratulatedYear = currentYear;
-                await user.save();
+            async function sendWithRetry(group, message) {
+                let lastError;
+                for (let attempt = 1; attempt <= 3; attempt++) {
+                    try {
+                        await bot.api.sendMessage(group.chatId, message, {
+                            parse_mode: 'HTML',
+                            ...(group.topicId ? { message_thread_id: group.topicId } : {})
+                        });
+                        return true;
+                    } catch (error) {
+                        lastError = error;
+                        const status = error?.error_code || error?.statusCode || error?.status;
+                        const networkFailure = ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EAI_AGAIN'].includes(error?.code);
+                        const temporaryFailure = networkFailure || status === 429 || Number(status) >= 500;
+                        if (!temporaryFailure || attempt === 3) break;
+                        await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+                    }
+                }
+                console.error(`❌ Ошибка отправки в чат ${group.name} после 3 попыток:`, lastError?.message);
+                return false;
             }
-        }
+
+            await Promise.all(activeGroups.map(async group => {
+                const groupUsers = groupMap.get(String(group._id)) || [];
+                const message = groupUsers.length === 1
+                    ? `🎓 Сегодня свой день рождения отмечает ${getUserMention(groupUsers[0])}! Поздравляем! 🎂🎈`
+                    : `🎉 <b>Сегодня свой день рождения отмечают:</b>\n\n${groupUsers.map(user => `🎓 ${getUserMention(user)}`).join('\n')}\n\nПоздравляем именинников! 🎂🎈✨`;
+                if (await sendWithRetry(group, message)) successfulGroups.add(String(group._id));
+            }));
+
+            // Отмечаем год поздравления точечным обновлением: оно не запускает
+            // валидацию всей схемы User, поэтому старые записи с «неправильными»
+            // полями (например, короткий username) не ломают проверку.
+            for (const user of birthdayUsers) {
+                const targetGroupIds = (user.group_ids || [])
+                    .map(group => String(group._id))
+                    .filter(groupId => activeGroups.some(group => String(group._id) === groupId));
+                if (targetGroupIds.length > 0 && targetGroupIds.every(groupId => successfulGroups.has(groupId))) {
+                    try {
+                        await User.updateOne(
+                            { _id: user._id },
+                            { $set: { lastCongratulatedYear: currentYear } }
+                        );
+                    } catch (error) {
+                        console.error(`❌ Не удалось отметить поздравление для пользователя ${user._id}:`, error.message);
+                    }
+                }
+            }
         } finally {
             await Settings.updateOne({ key: 'service' }, { $set: { birthdayCheckLockUntil: null } });
         }
