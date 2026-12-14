@@ -19,8 +19,17 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           CRON_PATH: ${{ secrets.CRON_PATH }}
         run: |
-          if [ -z "$CRON_SECRET" ] || [ -z "$CRON_PATH" ] || [ "${CRON_PATH#/}" = "$CRON_PATH" ]; then
-            echo "CRON_SECRET or CRON_PATH is missing or malformed"
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET repository secret is missing"
+            exit 1
+          fi
+          if [ -z "$CRON_PATH" ]; then
+            echo "CRON_PATH repository secret is missing"
+            exit 1
+          fi
+          CRON_PATH="/${CRON_PATH#/}"
+          if [[ ! "$CRON_PATH" =~ ^/[A-Za-z0-9_-]{24,}$ ]]; then
+            echo "CRON_PATH repository secret is malformed"
             exit 1
           fi
           code=$(curl -sS -o resp.txt -w "%{http_code}" --max-time 120 \
