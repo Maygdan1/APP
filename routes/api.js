@@ -20,6 +20,13 @@ export function createApiRouter({ auth, birthdayService, bot, hashRegistrationKe
     }, 60_000);
     cleanupDownloads.unref?.();
 
+    function isValidBirthday(value) {
+        if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+        const [year, month, day] = value.split('-').map(Number);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+    }
+
     function createDownload(content, contentType, fileName) {
         const expiresAt = Date.now() + 5 * 60 * 1000;
         const downloadToken = crypto.randomBytes(32).toString('base64url');
@@ -59,7 +66,7 @@ export function createApiRouter({ auth, birthdayService, bot, hashRegistrationKe
         const { username, firstName, lastName, birthday, group_id: groupId } = req.body;
         const fullNamePattern = /^[А-ЯЁ][а-яё]{1,14} [А-ЯЁ][а-яё]{1,14}$/;
         const namePattern = /^[А-ЯЁ][а-яё]{1,14}$/;
-        if (!fullNamePattern.test(username || '') || (username || '').length > 32 || !namePattern.test(firstName || '') || !namePattern.test(lastName || '') || username !== `${firstName} ${lastName}` || !birthday || !mongoose.isValidObjectId(groupId)) {
+        if (!fullNamePattern.test(username || '') || (username || '').length > 32 || !namePattern.test(firstName || '') || !namePattern.test(lastName || '') || username !== `${firstName} ${lastName}` || !isValidBirthday(birthday) || !mongoose.isValidObjectId(groupId)) {
             return res.status(400).json({ error: 'Введите имя и фамилию: два слова на кириллице, не более 32 символов' });
         }
         try {
@@ -285,8 +292,8 @@ export function createApiRouter({ auth, birthdayService, bot, hashRegistrationKe
 
     router.get(cronPath, requireCronSecret(cronSecret), async (req, res) => {
         try {
-            await birthdayService.checkAndSendBirthdays();
-            res.json({ success: true, message: 'Проверка выполнена' });
+            const result = await birthdayService.checkAndSendBirthdays();
+            res.json({ success: true, message: 'Проверка выполнена', ...result });
         } catch (error) {
             res.status(500).json({ error: error.message });
         }

@@ -19,9 +19,13 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           CRON_PATH: ${{ secrets.CRON_PATH }}
         run: |
+          if [ -z "$CRON_SECRET" ] || [ -z "$CRON_PATH" ] || [ "${CRON_PATH#/}" = "$CRON_PATH" ]; then
+            echo "CRON_SECRET or CRON_PATH is missing or malformed"
+            exit 1
+          fi
           code=$(curl -sS -o resp.txt -w "%{http_code}" --max-time 120 \
             -H "Authorization: Bearer $CRON_SECRET" \
-            "https://birthday-bot-backend-jl75.onrender.com/api/$CRON_PATH")
+            "https://birthday-bot-backend-jl75.onrender.com/api${CRON_PATH}")
           echo "HTTP $code"
           cat resp.txt
           echo

@@ -180,18 +180,22 @@ bot.on('message', async ctx => {
 
 app.post(`/webhook/${token}`, webhookCallback(bot, 'express'));
 
-mongoose.connect(mongoUri)
-    .then(async () => {
-        console.log('✅ База данных MongoDB успешно подключена');
-        await birthdayService.syncLocalBackup();
-    })
-    .catch(error => console.error('❌ Ошибка подключения к MongoDB:', error));
-
-bot.api.setWebhook(webhookUrl).catch(error => console.error('❌ Webhook error:', error));
-bot.api.setMyCommands([], { scope: { type: 'all_group_chats' } })
-    .catch(error => console.error('❌ Ошибка настройки команд групп:', error));
 bot.catch(error => console.error('❌ Ошибка Telegram update:', error.error || error));
 
-app.listen(port, () => {
-    console.log(`🚀 Сервер запущен на порту ${port}`);
+async function startServer() {
+    await mongoose.connect(mongoUri);
+    console.log('✅ База данных MongoDB успешно подключена');
+    await birthdayService.syncLocalBackup();
+
+    await bot.api.setWebhook(webhookUrl);
+    await bot.api.setMyCommands([], { scope: { type: 'all_group_chats' } });
+
+    app.listen(port, () => {
+        console.log(`🚀 Сервер запущен на порту ${port}`);
+    });
+}
+
+startServer().catch(error => {
+    console.error('❌ Не удалось запустить сервер:', error);
+    process.exit(1);
 });

@@ -147,11 +147,15 @@ tg.MainButton.onClick(async () => {
     const groupId = document.getElementById('groupSelect').value;
     const dateString = birthdayInput.value;
     const [day, month, year] = dateString.split('.');
+    const parsedBirthday = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+    const validCalendarDate = parsedBirthday.getUTCFullYear() === Number(year)
+        && parsedBirthday.getUTCMonth() === Number(month) - 1
+        && parsedBirthday.getUTCDate() === Number(day);
 
     if (!/^[А-ЯЁ][а-яё]{1,14} [А-ЯЁ][а-яё]{1,14}$/.test(username) || username.length > 32) {
         return showAlert('Введите имя и фамилию: только кириллица, два слова, не более 32 символов');
     }
-    if (!/^\d{2}\.\d{2}\.\d{4}$/.test(dateString) || Number(day) > 31 || Number(month) > 12 || Number(year) < 1980 || Number(year) > 2015) {
+    if (!/^\d{2}\.\d{2}\.\d{4}$/.test(dateString) || !validCalendarDate || Number(year) < 1980 || Number(year) > 2015) {
         return showAlert('Пожалуйста, введите корректную дату рождения!');
     }
 

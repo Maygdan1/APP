@@ -50,11 +50,16 @@ async function ensureSession() {
 
 export async function apiFetch(url, options = {}) {
     await ensureSession();
-    const headers = { ...(options.headers || {}), Authorization: `Bearer ${sessionToken}` };
-    const response = await fetch(url, { ...options, headers });
+    const send = () => fetch(url, {
+        ...options,
+        headers: { ...(options.headers || {}), Authorization: `Bearer ${sessionToken}` }
+    });
+    let response = await send();
     if (response.status === 401) {
         sessionStorage.removeItem('session_token');
         sessionToken = null;
+        await ensureSession();
+        response = await send();
     }
     return response;
 }

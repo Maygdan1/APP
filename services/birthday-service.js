@@ -78,13 +78,14 @@ export function createBirthdayService(bot) {
     async function checkAndSendBirthdays() {
         if (!(await acquireLock())) {
             console.log('ℹ️ Проверка дней рождения уже выполняется, повторный запуск пропущен.');
-            return;
+            return { skipped: 'already_running' };
         }
 
         try {
             const { year: currentYear, currentMD } = getCurrentBirthdayDate();
             const users = await User.find().populate('group_ids');
-            const birthdayUsers = users.filter(user => user.birthday?.slice(4) === currentMD && user.lastCongratulatedYear !== currentYear);
+            // Дата хранится в ISO-формате YYYY-MM-DD, поэтому slice(5) даёт MM-DD.
+            const birthdayUsers = users.filter(user => user.birthday?.slice(5) === currentMD && user.lastCongratulatedYear !== currentYear);
             const groupMap = new Map();
 
             for (const user of birthdayUsers) {
@@ -97,6 +98,7 @@ export function createBirthdayService(bot) {
 
             const activeGroups = await Group.find({ _id: { $in: [...groupMap.keys()] }, active: true }).lean();
             const successfulGroups = new Set();
+            console.log(`🎂 Проверка на ${currentYear}-${currentMD}: найдено именинников ${birthdayUsers.length}, активных групп для отправки ${activeGroups.length}.`);
 
             async function sendWithRetry(group, message) {
                 let lastError;
@@ -128,6 +130,15 @@ export function createBirthdayService(bot) {
                 if (await sendWithRetry(group, message)) successfulGroups.add(String(group._id));
             }));
 
+            const result = {
+                date: `${currentYear}-${currentMD}`,
+                birthdaysFound: birthdayUsers.length,
+                groupsToNotify: activeGroups.length,
+                groupsSent: successfulGroups.size,
+                groupsFailed: activeGroups.length - successfulGroups.size,
+            };
+            console.log(`🎂 Результат проверки: отправлено в группы ${result.groupsSent}/${result.groupsToNotify}; ошибок ${result.groupsFailed}.`);
+
             // Отмечаем год поздравления точечным обновлением: оно не запускает
             // валидацию всей схемы User, поэтому старые записи с «неправильными»
             // полями (например, короткий username) не ломают проверку.
@@ -146,6 +157,7 @@ export function createBirthdayService(bot) {
                     }
                 }
             }
+            return result;
         } finally {
             await Settings.updateOne({ key: 'service' }, { $set: { birthdayCheckLockUntil: null } });
         }
